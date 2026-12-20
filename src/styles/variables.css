@@ -1,0 +1,46 @@
+:root {
+  /* Core Surfaces */
+  --bg-primary: #080808;
+  --bg-secondary: #100f0e;
+  --bg-charcoal: #171513;
+  --bg-elevated: #211e1b;
+
+  /* Glassmorphism */
+  --glass-bg: rgba(23, 21, 19, 0.78);
+  --glass-bg-hover: rgba(34, 30, 26, 0.88);
+  --glass-border: rgba(212, 175, 55, 0.24);
+  --glass-border-strong: rgba(245, 217, 142, 0.45);
+
+  /* Brand Accents */
+  --accent-red: #8B1717;
+  --accent-red-bright: #a81f1f;
+  --accent-red-glow: rgba(139, 23, 23, 0.48);
+  --accent-gold: #D4AF37;
+  --accent-gold-light: #F5D98E;
+  --accent-bronze: #9C7135;
+  --accent-gold-glow: rgba(212, 175, 55, 0.34);
+
+  /* Seat & Lock Status Tokens (DBMS Concurrency Control) */
+  --status-available: #22c55e;
+  --status-locked: #f59e0b;
+  --status-selected: #D4AF37;
+  --status-booked: #8B1717;
+
+  /* Typography */
+  --font-display: 'Cinzel', Georgia, serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --text-primary: #F5F1E8;
+  --text-secondary: #cfc8ba;
+  --text-muted: #938b7e;
+
+  /* Layout & Spacing */
+  --nav-height: 76px;
+  --container-max: 1320px;
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+
+  /* Transitions */
+  --transition-fast: 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-smooth: 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}

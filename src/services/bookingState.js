@@ -187,7 +187,7 @@ export const bookingState = {
       status: 'Confirmed',
       lockProtocol: 'Strict 2PL (Committed)',
     };
-    bookingService.getBookingsSync().unshift(booking);
+    bookingService.addBookingSync(booking);
     state.lastConfirmedBooking = booking;
     state.selectedSeats = [];
     state.lockExpiresAt = null;

@@ -130,8 +130,8 @@ function _renderDigitalTicket(b) {
         <div class="ticket-actions-row">
           ${
             cancelCheck.allowed
-              ? `<button class="btn-crimson" data-request-cancel="${b.bookingId}" style="padding:0.55rem 1.25rem; font-size:0.82rem;">
-                   <i class="fa-solid fa-ban"></i> Cancel Booking
+              ? `<button type="button" class="btn-crimson" data-request-cancel="${b.bookingId}" style="padding:0.55rem 1.25rem; font-size:0.8rem; letter-spacing:0.05em;">
+                   <i class="fa-solid fa-ban"></i> CANCEL BOOKING
                  </button>`
               : `<span style="font-size:0.76rem; color:var(--text-muted);">
                    <i class="fa-solid fa-circle-info"></i> ${cancelCheck.reason}

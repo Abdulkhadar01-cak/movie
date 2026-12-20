@@ -223,7 +223,12 @@ export class FloatingHud {
               Seat <strong style="color:var(--accent-gold-light);">${b.seats.join(', ')}</strong> • ${b.date} • ${b.showtime}
             </p>
           </div>
-          <button class="btn-luxury" id="done-booking-btn">Return to 3D Gallery</button>
+          <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:0.75rem;">
+            <button class="hud-pill-btn" id="view-my-bookings-btn">
+              <i class="fa-solid fa-ticket"></i> View in My Bookings
+            </button>
+            <button class="btn-luxury" id="done-booking-btn">Return to 3D Gallery</button>
+          </div>
         </div>
       `;
     }
@@ -599,12 +604,11 @@ export class FloatingHud {
       this.showProfile = false;
       this.cancelTargetId = null;
       this.cancelMessage = '';
+      if (this.showPasses) {
+        this.bookingsTab = 'Confirmed';
+      }
       this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
     });
-
-    if (this.showProfile) {
-      return renderUserProfilePanel();
-    }
 
     if (this.showPasses) {
       bindMyBookingsEvents(this.root, {
@@ -782,8 +786,20 @@ export class FloatingHud {
       const activeMovie = this.world.activeMovie;
       const meta = getSeatMetadata(this.currentSeatMeta.seatId, activeMovie.price);
       bookingState.confirmBooking(meta.price + 45);
+      this.bookingsTab = 'Confirmed';
       this.bookingStep = 'CONFIRMED';
       this.render({ mode: 'SEATED', movie: activeMovie, seatMeta: meta });
+    });
+
+    this.root.querySelector('#view-my-bookings-btn')?.addEventListener('click', () => {
+      this.bookingStep = null;
+      this.posterStep = 'THEATRES';
+      this.bookingsTab = 'Confirmed';
+      this.showPasses = true;
+      this.showProfile = false;
+      this.cancelTargetId = null;
+      this.cancelMessage = '';
+      this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
     });
 
     this.root.querySelector('#done-booking-btn')?.addEventListener('click', () => {

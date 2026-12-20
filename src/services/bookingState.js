@@ -5,8 +5,8 @@ import {
   MOCK_MOVIES,
   MOCK_MOVIE_THEATRE_SHOWINGS,
   MOCK_DATES,
-  MOCK_BOOKINGS,
 } from '@data/mockMovies.js';
+import { bookingService } from '@services/bookingService.js';
 import { computeTheatreDistance } from '@utils/geoDistance.js';
 
 const defaultCity = MOCK_CITIES[0];
@@ -26,8 +26,8 @@ const state = {
   selectedShowtime: MOCK_MOVIES[0].showtimes[2],
   selectedSeats: [],
   lockExpiresAt: null,
-  bookings: [...MOCK_BOOKINGS],
-  lastConfirmedBooking: MOCK_BOOKINGS[0],
+  bookings: bookingService.getBookingsSync(),
+  lastConfirmedBooking: bookingService.getBookingsSync()[0],
 };
 
 export const bookingState = {
@@ -151,35 +151,43 @@ export const bookingState = {
     state.lockExpiresAt = null;
   },
 
-  confirmBooking() {
+  confirmBooking(customTotal = null) {
     const movie = this.getSelectedMovie();
     const city = this.getSelectedCity();
     const theatre = this.getSelectedTheatre();
     const seats = [...state.selectedSeats].sort();
-    const totalAmount = seats.length * movie.price;
+    const totalAmount = customTotal ?? seats.length * movie.price;
+    const nowStr = new Date().toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const showDate = `${state.selectedDate?.label}, ${state.selectedDate?.dateText}`;
     const booking = {
       bookingId: `CV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
       movieId: movie.id,
       movieTitle: movie.title,
+      movieRating: movie.movieRating,
+      ratingSource: movie.ratingSource,
       city: city.cityName,
+      theatreName: theatre.theatreName,
+      theatreLocation: `${theatre.area}, ${city.cityName}`,
       hall: `${theatre.theatreName} – ${theatre.area}`,
       screenNumber: state.selectedShowing?.screenNumber || 'Screen 1',
-      date: `${state.selectedDate?.label}, ${state.selectedDate?.dateText}`,
+      bookingDate: nowStr,
+      showDate,
+      date: showDate,
       format: state.selectedShowtime?.format || movie.format,
       seats,
+      ticketCount: seats.length,
       showtime: state.selectedShowtime?.time || movie.showtimes[0].time,
       totalAmount,
-      bookedAt: new Date().toLocaleString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-      status: 'CONFIRMED',
+      status: 'Confirmed',
       lockProtocol: 'Strict 2PL (Committed)',
     };
-    state.bookings.unshift(booking);
+    bookingService.getBookingsSync().unshift(booking);
     state.lastConfirmedBooking = booking;
     state.selectedSeats = [];
     state.lockExpiresAt = null;

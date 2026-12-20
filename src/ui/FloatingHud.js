@@ -4,10 +4,14 @@ import {
   MOCK_DATES,
 } from '@data/mockMovies.js';
 import { bookingState } from '@services/bookingState.js';
+import { bookingService } from '@services/bookingService.js';
 import { authService } from '@services/authService.js';
 import { requestUserLocation } from '@utils/geoDistance.js';
 import { getSeatMetadata } from '@utils/seatLayout.js';
+import { getMoviePosterUrl, getFallbackPosterDataUri } from '@utils/posterHelper.js';
 import { renderAuthPanel, bindAuthEvents } from '@ui/AuthOverlay.js';
+import { renderMyBookingsPanel, bindMyBookingsEvents } from '@ui/MyBookingsOverlay.js';
+import { renderUserProfilePanel, bindUserProfileEvents } from '@ui/UserProfileOverlay.js';
 
 /**
  * Minimal, contextual floating HUD layered over the continuous 3D CineVault world.
@@ -19,6 +23,10 @@ export class FloatingHud {
     this.selectedShowtime = null;
     this.currentSeatMeta = null;
     this.showPasses = false;
+    this.showProfile = false;
+    this.bookingsTab = 'Confirmed';
+    this.cancelTargetId = null;
+    this.cancelMessage = '';
     this.showAllMovies = false;
     this.bookingStep = null; // null | 'SUMMARY' | 'CONFIRMED'
     this.posterStep = 'THEATRES'; // 'THEATRES' | 'SHOWTIME'
@@ -50,9 +58,9 @@ export class FloatingHud {
         : '';
 
     const authButton = user
-      ? `<button class="hud-pill-btn interactive" id="hud-logout-btn" title="Signed in as ${user.email}">
+      ? `<button class="hud-pill-btn interactive" id="hud-profile-btn" title="View User Profile (${user.email})">
            <i class="fa-solid fa-user-check" style="color:var(--accent-gold-light);"></i>
-           <span>${user.name.split(' ')[0]} · Sign Out</span>
+           <span>${user.name.split(' ')[0]} · Profile</span>
          </button>`
       : `<button class="hud-pill-btn interactive" id="hud-login-btn">
            <i class="fa-solid fa-right-to-bracket" style="color:var(--accent-gold-light);"></i>
@@ -131,14 +139,25 @@ export class FloatingHud {
             ${info.allMovies
               .map((mv) => {
                 const count = bookingState.getTheatreCountForMovieInCity(mv.id, city.cityId);
+                const posterUrl = getMoviePosterUrl(mv);
+                const fallbackUrl = getFallbackPosterDataUri(mv);
                 return `
                 <button class="mini-movie-tile" data-jump-movie="${mv.id}">
-                  <div style="display:flex; justify-content:space-between; font-size:0.7rem; color:var(--accent-gold-light); margin-bottom:0.25rem;">
-                    <span>${mv.language} • ★ ${mv.movieRating}/10</span>
-                    <span>${mv.releaseStatus}</span>
+                  <img
+                    class="mini-poster-thumb"
+                    src="${posterUrl}"
+                    alt="${mv.title} poster"
+                    loading="lazy"
+                    onerror="this.onerror=null;this.src='${fallbackUrl}'"
+                  />
+                  <div>
+                    <div style="display:flex; justify-content:space-between; font-size:0.68rem; color:var(--accent-gold-light); margin-bottom:0.2rem;">
+                      <span>★ ${mv.movieRating}/10</span>
+                      <span>${mv.releaseStatus}</span>
+                    </div>
+                    <strong style="display:block; font-size:0.86rem; color:#fff; margin-bottom:0.15rem;">${mv.title}</strong>
+                    <span style="font-size:0.72rem; color:var(--text-muted);">${mv.language} • ${count} theatres</span>
                   </div>
-                  <strong style="display:block; font-size:0.9rem; color:#fff; margin-bottom:0.2rem;">${mv.title}</strong>
-                  <span style="font-size:0.75rem; color:var(--text-muted);">${mv.genre} • ${count} theatres</span>
                 </button>
               `;
               })
@@ -148,37 +167,16 @@ export class FloatingHud {
       `;
     }
 
+    if (this.showProfile) {
+      return renderUserProfilePanel();
+    }
+
     if (this.showPasses) {
-      const { bookings } = bookingState.getState();
-      return `
-        <div class="glass-hud booking-modal-card interactive">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.2rem;">
-            <h2 style="font-family:var(--font-display); color:var(--accent-gold-light);">Digital Passes</h2>
-            <button class="hud-pill-btn" id="close-passes-btn"><i class="fa-solid fa-xmark"></i></button>
-          </div>
-          <div style="display:grid; gap:0.85rem; max-height:52vh; overflow-y:auto;">
-            ${bookings
-              .map(
-                (b) => `
-                <div style="padding:1rem; border-radius:12px; background:rgba(255,255,255,0.04); border:1px solid rgba(212,175,55,0.22);">
-                  <div style="display:flex; justify-content:space-between; font-size:0.78rem; color:var(--accent-gold-light);">
-                    <span>${b.bookingId}</span>
-                    <span>${b.status}</span>
-                  </div>
-                  <strong style="display:block; font-family:var(--font-display); margin:0.25rem 0;">${b.movieTitle}</strong>
-                  <span style="font-size:0.82rem; color:var(--text-secondary); display:block;">
-                    ${b.hall} (${b.city || 'Bengaluru'}) • ${b.screenNumber || 'Screen 1'}
-                  </span>
-                  <span style="font-size:0.82rem; color:var(--text-muted);">
-                    Seats: ${b.seats.join(', ')} • ${b.date || 'Today'} • ${b.showtime} • ₹${b.totalAmount}
-                  </span>
-                </div>
-              `
-              )
-              .join('')}
-          </div>
-        </div>
-      `;
+      return renderMyBookingsPanel({
+        activeTab: this.bookingsTab,
+        cancelTargetId: this.cancelTargetId,
+        cancelMessage: this.cancelMessage,
+      });
     }
 
     if (this.bookingStep === 'SUMMARY' && this.currentSeatMeta) {
@@ -250,15 +248,30 @@ export class FloatingHud {
       const isComingSoon = movie.releaseStatus === 'Coming Soon';
       const availableTheatres = bookingState.getTheatresForMovieInCity(movie.id, city.cityId);
 
+      const posterUrl = getMoviePosterUrl(movie);
+      const fallbackUrl = getFallbackPosterDataUri(movie);
+
       if (isComingSoon) {
         return `
           <div class="glass-hud poster-focus-card interactive">
-            <span class="entrance-kicker">${movie.releaseStatus} • ★ ${movie.movieRating}/10 (${movie.ratingSource})</span>
-            <h2 style="font-family:var(--font-display); font-size:1.55rem; margin-bottom:0.3rem;">${movie.title}</h2>
-            <p style="font-size:0.8rem; color:var(--accent-gold-light); margin-bottom:0.65rem;">
-              ${industryLabel} • ${movie.language} • ${movie.duration} • ${movie.rating}
-            </p>
-            <p style="font-size:0.85rem; color:var(--text-secondary); line-height:1.5; margin-bottom:1rem;">${movie.synopsis}</p>
+            <div class="poster-focus-header">
+              <img
+                class="poster-focus-img"
+                src="${posterUrl}"
+                alt="${movie.title} poster"
+                onerror="this.onerror=null;this.src='${fallbackUrl}'"
+              />
+              <div>
+                <div class="rating-badge-pair">
+                  <span class="rating-pill"><i class="fa-solid fa-star"></i> Movie Rating: ${movie.movieRating}/10 (${movie.ratingSource})</span>
+                </div>
+                <h2 style="font-family:var(--font-display); font-size:1.45rem; margin-bottom:0.25rem;">${movie.title}</h2>
+                <p style="font-size:0.78rem; color:var(--accent-gold-light);">
+                  ${industryLabel} • ${movie.language} • ${movie.duration} • ${movie.rating}
+                </p>
+              </div>
+            </div>
+            <p style="font-size:0.84rem; color:var(--text-secondary); line-height:1.5; margin-bottom:1rem;">${movie.synopsis}</p>
             <div style="padding:0.9rem; border-radius:10px; background:rgba(139,23,23,0.22); border:1px solid rgba(212,175,55,0.3); margin-bottom:1rem;">
               <strong style="color:var(--accent-gold-light); font-size:0.85rem; display:block;">
                 <i class="fa-solid fa-hourglass-half"></i> Upcoming Premiere (Demo Entry)
@@ -276,15 +289,19 @@ export class FloatingHud {
         const sh = st.selectedShowing;
         return `
           <div class="glass-hud poster-focus-card interactive">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.6rem;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.65rem;">
               <span class="entrance-kicker" style="margin:0;">${sh.screenNumber} • ${sh.theatreName}</span>
               <button class="hud-pill-btn" id="back-to-theatres-btn" style="padding:0.3rem 0.7rem; font-size:0.75rem;">
                 <i class="fa-solid fa-arrow-left"></i> Theatres
               </button>
             </div>
+            <div class="rating-badge-pair">
+              <span class="rating-pill"><i class="fa-solid fa-star"></i> Movie Rating: ${movie.movieRating}/10 (Demo)</span>
+              <span class="rating-pill"><i class="fa-solid fa-building-columns"></i> Theatre Rating: ${sh.theatreRating}/5 (Demo)</span>
+            </div>
             <h2 style="font-family:var(--font-display); font-size:1.45rem; margin-bottom:0.2rem;">${movie.title}</h2>
             <p style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:0.85rem;">
-              ${sh.area}, ${city.cityName} • ★ ${sh.theatreRating}/5 (Demo) • ${sh.distance.label}
+              ${sh.area}, ${city.cityName} • ${sh.distance.label}
             </p>
 
             <span class="hud-label">Select Date</span>
@@ -317,17 +334,29 @@ export class FloatingHud {
         `;
       }
 
-      // Default POSTER step: Show dynamic theatre availability & Theatre Information Cards
+      // Default POSTER step: Show movie poster, rating, dynamic theatre availability & Theatre Cards
       return `
         <div class="glass-hud poster-focus-card interactive">
-          <span class="entrance-kicker">★ ${movie.movieRating}/10 (${movie.ratingSource}) • ${movie.rating}</span>
-          <h2 style="font-family:var(--font-display); font-size:1.55rem; margin-bottom:0.25rem;">${movie.title}</h2>
-          <p style="font-size:0.8rem; color:var(--accent-gold-light); margin-bottom:0.55rem;">
-            ${industryLabel} • ${movie.language} • ${movie.genre} • ${movie.duration}
-          </p>
-          <p style="font-size:0.82rem; color:var(--text-secondary); line-height:1.45; margin-bottom:0.85rem;">
-            ${movie.synopsis}
-          </p>
+          <div class="poster-focus-header">
+            <img
+              class="poster-focus-img"
+              src="${posterUrl}"
+              alt="${movie.title} poster"
+              onerror="this.onerror=null;this.src='${fallbackUrl}'"
+            />
+            <div>
+              <div class="rating-badge-pair">
+                <span class="rating-pill"><i class="fa-solid fa-star"></i> Movie Rating: ${movie.movieRating}/10 (${movie.ratingSource})</span>
+              </div>
+              <h2 style="font-family:var(--font-display); font-size:1.45rem; margin-bottom:0.2rem;">${movie.title}</h2>
+              <p style="font-size:0.78rem; color:var(--accent-gold-light); margin-bottom:0.4rem;">
+                ${industryLabel} • ${movie.language} • ${movie.genre} • ${movie.duration} • ${movie.rating}
+              </p>
+              <p style="font-size:0.79rem; color:var(--text-secondary); line-height:1.4;">
+                ${movie.synopsis}
+              </p>
+            </div>
+          </div>
 
           <div style="padding:0.55rem 0.85rem; border-radius:8px; background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.3); font-size:0.84rem; color:var(--accent-gold-light); font-weight:600;">
             <i class="fa-solid fa-film"></i> ${availableTheatres.length} theatres showing ${movie.title} in ${city.cityName}
@@ -345,8 +374,8 @@ export class FloatingHud {
                   <div>
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.4rem;">
                       <strong style="font-size:0.92rem; color:#fff;">${th.theatreName}</strong>
-                      <span style="font-size:0.75rem; color:var(--accent-gold-light); white-space:nowrap;">
-                        ★ ${th.theatreRating}/5 (Demo)
+                      <span style="font-size:0.74rem; color:var(--accent-gold-light); white-space:nowrap;">
+                        Theatre: ★ ${th.theatreRating}/5 (Demo)
                       </span>
                     </div>
                     <div class="theatre-meta-row">
@@ -371,7 +400,7 @@ export class FloatingHud {
   }
 
   _renderBottomContent(mode) {
-    if (this.bookingStep || this.showPasses || this.showAllMovies || mode === 'LOGIN') return '';
+    if (this.bookingStep || this.showPasses || this.showProfile || this.showAllMovies || mode === 'LOGIN') return '';
 
     if (mode === 'CITY') {
       const hasGps = Boolean(bookingState.getState().userLocation);
@@ -508,10 +537,37 @@ export class FloatingHud {
       this.world.enterLogin();
     });
 
-    this.root.querySelector('#hud-logout-btn')?.addEventListener('click', () => {
-      authService.logout();
+    this.root.querySelector('#hud-profile-btn')?.addEventListener('click', () => {
+      this.showProfile = !this.showProfile;
+      this.showPasses = false;
+      this.showAllMovies = false;
       this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
     });
+
+    if (this.showProfile) {
+      bindUserProfileEvents(this.root, {
+        onClose: () => {
+          this.showProfile = false;
+          this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
+        },
+        onOpenBookings: () => {
+          this.showProfile = false;
+          this.showPasses = true;
+          this.bookingsTab = 'Confirmed';
+          this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
+        },
+        onLogout: () => {
+          this.showProfile = false;
+          authService.logout();
+          this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
+        },
+        onLogin: () => {
+          this.showProfile = false;
+          this.authView = 'login';
+          this.world.enterLogin();
+        },
+      });
+    }
 
     if (mode === 'LOGIN') {
       bindAuthEvents(this.root, {
@@ -540,13 +596,54 @@ export class FloatingHud {
 
     this.root.querySelector('#hud-passes-btn')?.addEventListener('click', () => {
       this.showPasses = !this.showPasses;
+      this.showProfile = false;
+      this.cancelTargetId = null;
+      this.cancelMessage = '';
       this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
     });
 
-    this.root.querySelector('#close-passes-btn')?.addEventListener('click', () => {
-      this.showPasses = false;
-      this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
-    });
+    if (this.showProfile) {
+      return renderUserProfilePanel();
+    }
+
+    if (this.showPasses) {
+      bindMyBookingsEvents(this.root, {
+        onTabChange: (tab) => {
+          this.bookingsTab = tab;
+          this.cancelTargetId = null;
+          this.cancelMessage = '';
+          this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
+        },
+        onRequestCancel: (bookingId) => {
+          this.cancelTargetId = bookingId;
+          this.cancelMessage = '';
+          this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
+        },
+        onAbortCancel: () => {
+          this.cancelTargetId = null;
+          this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
+        },
+        onConfirmCancel: async (bookingId) => {
+          try {
+            const cancelled = await bookingService.cancelBooking(bookingId);
+            this.cancelTargetId = null;
+            this.bookingsTab = 'Cancelled';
+            this.cancelMessage = `Ticket ${cancelled.bookingId} (${cancelled.movieTitle}) has been cancelled.`;
+            this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
+          } catch (err) {
+            this.cancelTargetId = null;
+            this.cancelMessage = err.message;
+            this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
+          }
+        },
+        onClose: () => {
+          this.showPasses = false;
+          this.cancelTargetId = null;
+          this.cancelMessage = '';
+          this.render({ mode: this.world.cameraRig.mode, movie: this.world.activeMovie });
+        },
+      });
+    }
 
     this.root.querySelector('#enter-world-btn')?.addEventListener('click', () => {
       if (!authService.isAuthenticated()) {
@@ -684,8 +781,7 @@ export class FloatingHud {
     this.root.querySelector('#final-confirm-btn')?.addEventListener('click', () => {
       const activeMovie = this.world.activeMovie;
       const meta = getSeatMetadata(this.currentSeatMeta.seatId, activeMovie.price);
-      const confirmed = bookingState.confirmBooking();
-      confirmed.totalAmount = meta.price + 45;
+      bookingState.confirmBooking(meta.price + 45);
       this.bookingStep = 'CONFIRMED';
       this.render({ mode: 'SEATED', movie: activeMovie, seatMeta: meta });
     });

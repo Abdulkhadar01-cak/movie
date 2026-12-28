@@ -6,6 +6,7 @@ import {
   INITIAL_BOOKED_SEATS,
   INITIAL_LOCKED_SEATS,
 } from '@data/mockMovies.js';
+import { authService } from '@services/authService.js';
 import { bookingState } from '@services/bookingState.js';
 import { ROWS, COLS, getSeatMetadata } from '@utils/seatLayout.js';
 import { CameraRig } from '@world/CameraRig.js';
@@ -242,6 +243,9 @@ export class CineVaultWorld {
       const tex = createCityPlaqueTexture(city, city.cityId === selectedCityId);
       const mat = new THREE.MeshStandardMaterial({
         map: tex,
+        emissive: 0xffffff,
+        emissiveMap: tex,
+        emissiveIntensity: 0.9,
         roughness: 0.3,
         metalness: 0.15,
       });
@@ -263,7 +267,9 @@ export class CineVaultWorld {
     this.cityMeshes.forEach((plaque) => {
       const { city } = plaque.userData;
       if (plaque.material?.map) plaque.material.map.dispose();
-      plaque.material.map = createCityPlaqueTexture(city, city.cityId === selectedCityId);
+      const nextTex = createCityPlaqueTexture(city, city.cityId === selectedCityId);
+      plaque.material.map = nextTex;
+      plaque.material.emissiveMap = nextTex;
       plaque.material.needsUpdate = true;
     });
   }
@@ -345,6 +351,9 @@ export class CineVaultWorld {
       });
       const posterMat = new THREE.MeshStandardMaterial({
         map: texture,
+        emissive: 0xffffff,
+        emissiveMap: texture,
+        emissiveIntensity: 0.85,
         roughness: 0.3,
         metalness: 0.12,
       });
@@ -644,27 +653,80 @@ export class CineVaultWorld {
     this.screenMat.map = createScreenTexture(this.activeMovie, theatre);
     this.screenMat.needsUpdate = true;
 
+    bookingState.syncLiveSeats().then(() => {
+      this.refreshSeatColors();
+    }).catch(() => {});
+
     this.cameraRig.flyTo({
       position: new THREE.Vector3(0, 6.2, -1.8),
       target: new THREE.Vector3(0, 2.8, -19),
       mode: 'AUDITORIUM',
       duration: 1.85,
-      onComplete: () => this.callbacks.onStateChange?.({ mode: 'AUDITORIUM', movie: this.activeMovie }),
+      onComplete: () => {
+        bookingState.syncLiveSeats().then(() => this.refreshSeatColors()).catch(() => {});
+        this.callbacks.onStateChange?.({ mode: 'AUDITORIUM', movie: this.activeMovie });
+      },
     });
   }
 
-  selectAndSitInSeat(seatId) {
-    // Restore previous selected seat color if any
-    if (this.selectedSeatId && this.selectedSeatId !== seatId) {
-      const prev = this.seatGroups.get(this.selectedSeatId);
-      if (prev) prev.seatMat.color.setHex(SEAT_COLORS.available);
-    }
+  refreshSeatColors() {
+    const st = bookingState.getState();
+    const selected = new Set(st.selectedSeats);
+    const liveMap = st.liveSeatsByLabel || {};
 
-    this.selectedSeatId = seatId;
+    this.seatGroups.forEach((seat, id) => {
+      const live = liveMap[id];
+      let nextStatus = seat.status;
+      if (live) {
+        const avail = String(live.availability || 'AVAILABLE').toLowerCase();
+        nextStatus = avail;
+      }
+
+      if (selected.has(id)) {
+        seat.status = 'available';
+        seat.seatMat.color.setHex(SEAT_COLORS.selected);
+      } else {
+        seat.status = nextStatus;
+        if (nextStatus === 'booked') {
+          seat.seatMat.color.setHex(SEAT_COLORS.booked);
+        } else if (nextStatus === 'locked') {
+          seat.seatMat.color.setHex(SEAT_COLORS.locked);
+        } else {
+          seat.seatMat.color.setHex(SEAT_COLORS.available);
+        }
+      }
+
+      // Sync raycast mesh userData so locked/booked seats cannot be clicked
+      const effectiveStatus = selected.has(id) ? 'available' : seat.status;
+      seat.seatGroup.children[0].userData.status = effectiveStatus;
+      seat.seatGroup.children[1].userData.status = effectiveStatus;
+    });
+  }
+
+  async selectAndSitInSeat(seatId) {
     const seat = this.seatGroups.get(seatId);
     if (!seat) return;
 
-    seat.seatMat.color.setHex(SEAT_COLORS.selected);
+    if (!authService.isAuthenticated()) {
+      this.callbacks.onStateChange?.({
+        mode: 'AUDITORIUM',
+        movie: this.activeMovie,
+      });
+      this.enterLogin();
+      return;
+    }
+
+    try {
+      await bookingState.selectAndLockSeat(seatId);
+    } catch (err) {
+      alert(err.message || `Seat ${seatId} is currently locked or booked by another user.`);
+      await bookingState.syncLiveSeats().catch(() => {});
+      this.refreshSeatColors();
+      return;
+    }
+
+    this.selectedSeatId = seatId;
+    this.refreshSeatColors();
     const meta = getSeatMetadata(seatId, this.activeMovie.price);
 
     // Move camera directly into the seated eye-level perspective looking at the screen

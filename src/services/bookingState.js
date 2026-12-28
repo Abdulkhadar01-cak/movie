@@ -6,14 +6,19 @@ import {
   MOCK_MOVIE_THEATRE_SHOWINGS,
   MOCK_DATES,
 } from '@data/mockMovies.js';
+import { apiService } from '@services/api.js';
+import { authService } from '@services/authService.js';
 import { bookingService } from '@services/bookingService.js';
 import { computeTheatreDistance } from '@utils/geoDistance.js';
 
 const defaultCity = MOCK_CITIES[0];
 const defaultTheatre = defaultCity.theatres[0];
 
+const FIVE_MINUTES_MS = 5 * 60 * 1000;
+
 /**
- * Client-side booking state store prepared for future Flask API integration.
+ * Client-side booking state store integrated with Flask APIs for
+ * live seat availability, 5-minute DB-backed locking, and release.
  */
 const state = {
   selectedIndustry: FILM_INDUSTRIES[0].id,
@@ -26,9 +31,20 @@ const state = {
   selectedShowtime: MOCK_MOVIES[0].showtimes[2],
   selectedSeats: [],
   lockExpiresAt: null,
+  activeShowId: 1,
+  seatLabelToDbId: {},
+  liveSeatsByLabel: {},
+  lastLockError: null,
   bookings: bookingService.getBookingsSync(),
   lastConfirmedBooking: bookingService.getBookingsSync()[0],
 };
+
+function parseDbTimestamp(tsString) {
+  if (!tsString) return Date.now() + FIVE_MINUTES_MS;
+  const isoLike = String(tsString).replace(' ', 'T');
+  const parsed = Date.parse(isoLike);
+  return Number.isNaN(parsed) ? Date.now() + FIVE_MINUTES_MS : parsed;
+}
 
 export const bookingState = {
   getState() {
@@ -87,7 +103,6 @@ export const bookingState = {
       })
       .filter(Boolean);
 
-    // Sort by nearest distance when actual GPS location is available
     if (state.userLocation) {
       enriched.sort((a, b) => a.distance.km - b.distance.km);
     }
@@ -107,6 +122,9 @@ export const bookingState = {
     state.selectedShowing = match;
     state.selectedDate = match.availableDates[0] || MOCK_DATES[0];
     state.selectedShowtime = match.showtimes[0] || null;
+    if (match.showtimes[0]?.showId) {
+      state.activeShowId = match.showtimes[0].showId;
+    }
     return match;
   },
 
@@ -119,14 +137,98 @@ export const bookingState = {
     const movie = MOCK_MOVIES.find((m) => m.id === movieId) || MOCK_MOVIES[0];
     state.selectedMovieId = movie.id;
     state.selectedShowtime = showtime || movie.showtimes[0];
+    if (state.selectedShowtime?.showId) {
+      state.activeShowId = state.selectedShowtime.showId;
+    }
     state.selectedSeats = [];
     state.lockExpiresAt = null;
+    state.lastLockError = null;
   },
 
   selectShowtime(showtime) {
     state.selectedShowtime = showtime;
+    if (showtime?.showId) {
+      state.activeShowId = showtime.showId;
+    }
     state.selectedSeats = [];
     state.lockExpiresAt = null;
+    state.lastLockError = null;
+  },
+
+  async syncLiveSeats(showId = state.activeShowId) {
+    state.activeShowId = showId;
+    const data = await apiService.getSeats(showId);
+    const labelMap = {};
+    const liveMap = {};
+    for (const seat of data.seats || []) {
+      const label = `${seat.row_label}${seat.seat_number}`;
+      labelMap[label] = seat.seat_id;
+      liveMap[label] = seat;
+    }
+    state.seatLabelToDbId = labelMap;
+    state.liveSeatsByLabel = liveMap;
+    return data.seats || [];
+  },
+
+  resolveDbSeatId(seatLabelOrId) {
+    if (typeof seatLabelOrId === 'number') return seatLabelOrId;
+    if (state.seatLabelToDbId[seatLabelOrId]) {
+      return state.seatLabelToDbId[seatLabelOrId];
+    }
+    const parsed = Number.parseInt(seatLabelOrId, 10);
+    return Number.isNaN(parsed) ? null : parsed;
+  },
+
+  async lockSeatWithBackend(seatLabel) {
+    const dbSeatId = this.resolveDbSeatId(seatLabel);
+    if (!dbSeatId) return null;
+
+    state.lastLockError = null;
+    try {
+      const res = await apiService.acquireSeatLock(state.activeShowId, dbSeatId);
+      state.lockExpiresAt = parseDbTimestamp(res.expiresAt);
+      return res;
+    } catch (err) {
+      state.lastLockError = err.message;
+      // Remove optimistic selection if another user owns the lock
+      const idx = state.selectedSeats.indexOf(seatLabel);
+      if (idx !== -1) state.selectedSeats.splice(idx, 1);
+      if (state.selectedSeats.length === 0) state.lockExpiresAt = null;
+      throw err;
+    }
+  },
+
+  async releaseSeatWithBackend(seatLabel) {
+    const dbSeatId = this.resolveDbSeatId(seatLabel);
+    if (!dbSeatId) return null;
+    return apiService.releaseSeatLock(state.activeShowId, dbSeatId);
+  },
+
+  async selectAndLockSeat(seatLabel) {
+    if (state.selectedSeats.includes(seatLabel)) {
+      return { alreadySelected: true };
+    }
+    if (state.selectedSeats.length >= 6) {
+      throw new Error('You can select up to 6 seats per booking.');
+    }
+
+    if (!state.seatLabelToDbId[seatLabel]) {
+      await this.syncLiveSeats(state.activeShowId);
+    }
+
+    if (authService.isAuthenticated()) {
+      const dbSeatId = this.resolveDbSeatId(seatLabel);
+      if (!dbSeatId) {
+        throw new Error(`Seat ${seatLabel} is not available in database.`);
+      }
+      const res = await apiService.acquireSeatLock(state.activeShowId, dbSeatId);
+      state.lockExpiresAt = parseDbTimestamp(res.expiresAt);
+    } else if (!state.lockExpiresAt) {
+      state.lockExpiresAt = Date.now() + FIVE_MINUTES_MS;
+    }
+
+    state.selectedSeats.push(seatLabel);
+    return { success: true };
   },
 
   toggleSeat(seatId) {
@@ -135,20 +237,32 @@ export const bookingState = {
       if (state.selectedSeats.length >= 6) return false;
       state.selectedSeats.push(seatId);
       if (!state.lockExpiresAt) {
-        state.lockExpiresAt = Date.now() + 180 * 1000;
+        state.lockExpiresAt = Date.now() + FIVE_MINUTES_MS;
+      }
+      if (authService.isAuthenticated()) {
+        this.lockSeatWithBackend(seatId).catch(() => {});
       }
     } else {
       state.selectedSeats.splice(idx, 1);
       if (state.selectedSeats.length === 0) {
         state.lockExpiresAt = null;
       }
+      if (authService.isAuthenticated()) {
+        this.releaseSeatWithBackend(seatId).catch(() => {});
+      }
     }
     return true;
   },
 
   clearSelection() {
+    if (authService.isAuthenticated()) {
+      for (const seatId of state.selectedSeats) {
+        this.releaseSeatWithBackend(seatId).catch(() => {});
+      }
+    }
     state.selectedSeats = [];
     state.lockExpiresAt = null;
+    state.lastLockError = null;
   },
 
   confirmBooking(customTotal = null) {
@@ -192,5 +306,29 @@ export const bookingState = {
     state.selectedSeats = [];
     state.lockExpiresAt = null;
     return booking;
+  },
+
+  async confirmBookingWithBackend(customTotal = null) {
+    const dbSeatIds = state.selectedSeats
+      .map((label) => this.resolveDbSeatId(label))
+      .filter(Boolean);
+
+    if (authService.isAuthenticated() && state.activeShowId && dbSeatIds.length > 0) {
+      const res = await apiService.payForBooking({
+        showId: state.activeShowId,
+        seatIds: dbSeatIds,
+        paymentStatus: 'SUCCESS',
+      });
+      await bookingService.fetchBookings();
+      const latest = bookingService.getBookingsSync()[0];
+      if (latest) {
+        state.lastConfirmedBooking = latest;
+      }
+      state.selectedSeats = [];
+      state.lockExpiresAt = null;
+      return res.booking;
+    }
+
+    return this.confirmBooking(customTotal);
   },
 };

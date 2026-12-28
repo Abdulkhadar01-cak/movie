@@ -24,16 +24,16 @@ export function createCityPlaqueTexture(city, isSelected = false) {
 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#D4AF37';
-  ctx.font = '600 20px Inter, sans-serif';
-  ctx.fillText('CINEVAULT CITY', 256, 68);
+  ctx.font = '600 24px Inter, sans-serif';
+  ctx.fillText('CINEVAULT CITY', 256, 66);
 
-  ctx.fillStyle = '#F5F1E8';
-  ctx.font = '700 44px Cinzel, Georgia, serif';
-  ctx.fillText(city.cityName.toUpperCase(), 256, 138);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '700 52px Cinzel, Georgia, serif';
+  ctx.fillText(city.cityName.toUpperCase(), 256, 138, 460);
 
   ctx.fillStyle = '#F5D98E';
-  ctx.font = '500 22px Inter, sans-serif';
-  ctx.fillText(`${city.theatres.length} Luxury Theatres`, 256, 194);
+  ctx.font = '500 26px Inter, sans-serif';
+  ctx.fillText(`${city.theatres.length} Luxury Theatres`, 256, 198, 460);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -52,36 +52,36 @@ function drawPosterFooterAndFrame(ctx, movie, theatreCount, cityName) {
   ctx.fillRect(0, 520, 512, 248);
 
   // Top rating pill
-  ctx.fillStyle = 'rgba(8, 8, 8, 0.84)';
-  ctx.fillRect(28, 30, 178, 36);
+  ctx.fillStyle = 'rgba(8, 8, 8, 0.88)';
+  ctx.fillRect(28, 28, 190, 42);
   ctx.strokeStyle = '#D4AF37';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(28, 30, 178, 36);
+  ctx.strokeRect(28, 28, 190, 42);
   ctx.fillStyle = '#F5D98E';
-  ctx.font = '700 17px Inter, sans-serif';
+  ctx.font = '700 21px Inter, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(`★ ${movie.movieRating}/10 Demo`, 117, 54);
+  ctx.fillText(`★ ${movie.movieRating}/10 Demo`, 123, 56, 178);
 
   // Top status pill
-  ctx.fillStyle = isComingSoon ? 'rgba(139, 23, 23, 0.9)' : 'rgba(8, 8, 8, 0.84)';
-  ctx.fillRect(306, 30, 178, 36);
+  ctx.fillStyle = isComingSoon ? 'rgba(139, 23, 23, 0.92)' : 'rgba(8, 8, 8, 0.88)';
+  ctx.fillRect(294, 28, 190, 42);
   ctx.strokeStyle = '#D4AF37';
-  ctx.strokeRect(306, 30, 178, 36);
-  ctx.fillStyle = '#F5F1E8';
-  ctx.font = '700 15px Inter, sans-serif';
-  ctx.fillText(movie.releaseStatus.toUpperCase(), 395, 54);
+  ctx.strokeRect(294, 28, 190, 42);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '700 19px Inter, sans-serif';
+  ctx.fillText(movie.releaseStatus.toUpperCase(), 389, 56, 178);
 
   // Title & Theatre info at bottom
-  ctx.fillStyle = '#F5F1E8';
-  ctx.font = '700 28px Cinzel, Georgia, serif';
-  ctx.fillText(movie.title.slice(0, 26), 256, 650);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '700 34px Cinzel, Georgia, serif';
+  ctx.fillText(movie.title.slice(0, 26), 256, 648, 452);
 
   ctx.fillStyle = '#F5D98E';
-  ctx.font = '600 17px Inter, sans-serif';
+  ctx.font = '600 21px Inter, sans-serif';
   const footerText = isComingSoon
     ? `${movie.language}  •  ${movie.duration}  •  Upcoming`
     : `${movie.language}  •  ${theatreCount} Theatres in ${cityName}`;
-  ctx.fillText(footerText, 256, 692);
+  ctx.fillText(footerText, 256, 694, 452);
 
   // Gold & bronze frame
   ctx.strokeStyle = '#D4AF37';
@@ -105,12 +105,12 @@ export function createPosterTexture(movie, { theatreCount = 0, cityName = 'Benga
 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#F5D98E';
-  ctx.font = '700 22px Cinzel, Georgia, serif';
-  ctx.fillText(movie.genre.toUpperCase(), 256, 300);
+  ctx.font = '700 28px Cinzel, Georgia, serif';
+  ctx.fillText(movie.genre.toUpperCase(), 256, 295, 450);
 
-  ctx.fillStyle = '#F5F1E8';
-  ctx.font = 'italic 19px Inter, sans-serif';
-  ctx.fillText(movie.tagline, 256, 360);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'italic 24px Inter, sans-serif';
+  ctx.fillText(movie.tagline, 256, 360, 440);
 
   drawPosterFooterAndFrame(ctx, movie, theatreCount, cityName);
 
@@ -162,17 +162,17 @@ export function createScreenTexture(movie, theatre = null) {
 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#D4AF37';
-  ctx.font = '600 19px Inter, sans-serif';
+  ctx.font = '600 24px Inter, sans-serif';
   const theatreLabel = theatre ? `${theatre.theatreName.toUpperCase()} (${theatre.area.toUpperCase()})` : 'CINEVAULT LUXURY HALL';
-  ctx.fillText(`${theatreLabel}  •  ${movie.format.toUpperCase()}`, 512, 145);
+  ctx.fillText(`${theatreLabel}  •  ${movie.format.toUpperCase()}`, 512, 140, 940);
 
-  ctx.fillStyle = '#F5F1E8';
-  ctx.font = '700 54px Cinzel, Georgia, serif';
-  ctx.fillText(movie.title.toUpperCase(), 512, 230);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '700 64px Cinzel, Georgia, serif';
+  ctx.fillText(movie.title.toUpperCase(), 512, 232, 940);
 
   ctx.fillStyle = '#F5D98E';
-  ctx.font = 'italic 22px Inter, sans-serif';
-  ctx.fillText(movie.tagline, 512, 290);
+  ctx.font = 'italic 28px Inter, sans-serif';
+  ctx.fillText(movie.tagline, 512, 296, 920);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

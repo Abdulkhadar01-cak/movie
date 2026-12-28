@@ -2,48 +2,108 @@ import { MOCK_MOVIES, MOCK_BOOKINGS } from '@data/mockMovies.js';
 
 /**
  * Frontend API Service Layer
- * Prepared for future Python Flask + MySQL backend integration.
- * Currently returns mock data and simulates concurrency lock states.
+ * Connects to Python Flask + MySQL backend via Vite /api proxy with session cookies.
  */
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
 export const SEAT_LOCK_STATUS = {
   AVAILABLE: 'AVAILABLE',
-  LOCKED: 'LOCKED', // Held by another concurrent transaction (2PL / Row Lock)
-  SELECTED: 'SELECTED', // Held by current user session
-  BOOKED: 'BOOKED', // Committed transaction
+  LOCKED: 'LOCKED',
+  SELECTED: 'SELECTED',
+  BOOKED: 'BOOKED',
 };
+
+async function requestJson(path, options = {}) {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
+    ...options,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed with status ${res.status}`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
 
 export const apiService = {
   baseUrl: API_BASE_URL,
 
   async getMovies() {
-    return Promise.resolve(MOCK_MOVIES);
+    try {
+      const data = await requestJson('/movies', { method: 'GET' });
+      return data.movies || [];
+    } catch {
+      return MOCK_MOVIES;
+    }
   },
 
   async getMovieById(id) {
-    const movie = MOCK_MOVIES.find((m) => m.id === id) || MOCK_MOVIES[0];
-    return Promise.resolve(movie);
+    const movies = await this.getMovies();
+    return movies.find((m) => m.movie_id === id || m.id === id) || movies[0] || MOCK_MOVIES[0];
   },
 
-  async acquireSeatLock(showtimeId, seatId) {
-    // Future endpoint: POST ${API_BASE_URL}/locks/acquire
-    return Promise.resolve({
+  async getShows(movieId, date = null) {
+    const params = new URLSearchParams({ movie_id: String(movieId) });
+    if (date) params.set('date', date);
+    return requestJson(`/shows?${params.toString()}`, { method: 'GET' });
+  },
+
+  async getSeats(showId) {
+    return requestJson(`/seats?show_id=${encodeURIComponent(showId)}`, { method: 'GET' });
+  },
+
+  async acquireSeatLock(showId, seatId) {
+    const data = await requestJson('/hold-seat', {
+      method: 'POST',
+      body: JSON.stringify({ show_id: showId, seat_id: seatId }),
+    });
+    return {
       success: true,
-      showtimeId,
+      showId,
       seatId,
-      lockType: 'EXCLUSIVE_ROW_LOCK',
-      expiresInSeconds: 180,
+      hold: data.hold,
+      expiresAt: data.hold?.expires_at || null,
+    };
+  },
+
+  async releaseSeatLock(showId, seatId) {
+    const data = await requestJson('/release-seat', {
+      method: 'POST',
+      body: JSON.stringify({ show_id: showId, seat_id: seatId }),
+    });
+    return {
+      success: true,
+      showId,
+      seatId,
+      message: data.message,
+    };
+  },
+
+  async payForBooking({ showId, seatIds, paymentStatus = 'SUCCESS' }) {
+    return requestJson('/pay', {
+      method: 'POST',
+      body: JSON.stringify({
+        show_id: showId,
+        seat_ids: seatIds,
+        payment_status: paymentStatus,
+      }),
     });
   },
 
-  async releaseSeatLock(showtimeId, seatId) {
-    // Future endpoint: POST ${API_BASE_URL}/locks/release
-    return Promise.resolve({ success: true, showtimeId, seatId });
-  },
-
   async getBookings() {
-    // Future endpoint: GET ${API_BASE_URL}/bookings
-    return Promise.resolve(MOCK_BOOKINGS);
+    try {
+      const data = await requestJson('/bookings', { method: 'GET' });
+      return data.bookings || [];
+    } catch {
+      return MOCK_BOOKINGS;
+    }
   },
 };

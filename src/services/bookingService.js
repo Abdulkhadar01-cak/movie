@@ -1,14 +1,10 @@
 import { MOCK_BOOKINGS } from '@data/mockMovies.js';
+import { apiService } from '@services/api.js';
 
 /**
- * Clean Booking Service Layer.
- * Prepared for future Python Flask + MySQL backend integration:
- * - GET    /api/bookings
- * - POST   /api/bookings
- * - POST   /api/bookings/:id/cancel
- * - PATCH  /api/bookings/:id/status
- *
- * Uses sessionStorage-backed mock data for demo persistence. No real payment or refund processing.
+ * Booking Service Layer integrated with Python Flask + MySQL backend:
+ * - GET  /api/bookings
+ * - POST /api/pay
  */
 const STORAGE_KEY = 'cinevault_demo_bookings_v1';
 
@@ -17,6 +13,37 @@ export const BOOKING_STATUS = {
   COMPLETED: 'Completed',
   CANCELLED: 'Cancelled',
 };
+
+function normalizeStatus(apiStatus) {
+  const s = String(apiStatus || '').toUpperCase();
+  if (s === 'CANCELLED') return BOOKING_STATUS.CANCELLED;
+  if (s === 'COMPLETED') return BOOKING_STATUS.COMPLETED;
+  return BOOKING_STATUS.CONFIRMED;
+}
+
+function normalizeBackendBooking(row) {
+  const seats = Array.isArray(row.seat_numbers) ? row.seat_numbers : [];
+  return {
+    bookingId: `CV-${row.booking_id}`,
+    dbBookingId: row.booking_id,
+    movieTitle: row.movie || 'Movie',
+    theatreName: row.theatre || 'Theatre',
+    theatreLocation: row.city ? `${row.theatre}, ${row.city}` : row.theatre || '',
+    hall: row.theatre || '',
+    screenNumber: row.screen || 'Screen 1',
+    city: row.city || '',
+    showId: row.show_id,
+    showDate: row.show_date || '',
+    date: row.show_date || '',
+    showtime: row.show_time || '',
+    bookingDate: row.booked_at || '',
+    seats,
+    ticketCount: seats.length,
+    totalAmount: Number(row.amount || 0),
+    status: normalizeStatus(row.booking_status),
+    lockProtocol: 'Strict 2PL (Committed)',
+  };
+}
 
 function loadInitialBookings() {
   try {
@@ -49,7 +76,17 @@ const bookingsStore = loadInitialBookings();
 
 export const bookingService = {
   async fetchBookings() {
-    return Promise.resolve(bookingsStore.map((b) => ({ ...b })));
+    try {
+      const rows = await apiService.getBookings();
+      const normalized = rows.map((row) =>
+        row.booking_id !== undefined ? normalizeBackendBooking(row) : row
+      );
+      bookingsStore.splice(0, bookingsStore.length, ...normalized);
+      persistBookings(bookingsStore);
+      return normalized;
+    } catch {
+      return bookingsStore.map((b) => ({ ...b }));
+    }
   },
 
   getBookingsSync() {
@@ -63,6 +100,16 @@ export const bookingService = {
   },
 
   async createBooking(payload) {
+    if (payload.showId && Array.isArray(payload.dbSeatIds) && payload.dbSeatIds.length > 0) {
+      const res = await apiService.payForBooking({
+        showId: payload.showId,
+        seatIds: payload.dbSeatIds,
+        paymentStatus: payload.paymentStatus || 'SUCCESS',
+      });
+      await this.fetchBookings();
+      return res.booking;
+    }
+
     const newBooking = {
       bookingId: `CV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
       ...payload,
@@ -72,7 +119,7 @@ export const bookingService = {
     };
     bookingsStore.unshift(newBooking);
     persistBookings(bookingsStore);
-    return Promise.resolve({ ...newBooking });
+    return { ...newBooking };
   },
 
   canCancelBooking(booking) {

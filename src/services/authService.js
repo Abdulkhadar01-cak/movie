@@ -1,27 +1,17 @@
 /**
- * Mock Authentication Service for CINEVAULT 3D.
- * Kept strictly separate from UI and 3D scene logic so it can be replaced
- * with Python Flask API calls (/api/auth/login, /api/auth/register) later.
- *
- * NOTE: Demo-only authentication. Never stores passwords in localStorage.
+ * Authentication Service for CINEVAULT 3D.
+ * Connects to Python Flask + MySQL backend (/api/login, /api/register, /api/logout)
+ * using cookie-based Flask sessions.
  */
 
 const REMEMBERED_EMAIL_KEY = 'cinevault_demo_email';
+const API_BASE = '/api';
 
 export const DEMO_USER_CREDENTIALS = {
-  email: 'member@cinevault.in',
-  password: 'CineVault@2026',
+  email: 'aarav@example.com',
+  password: 'hashed_pw_1',
   name: 'Aarav Sharma',
 };
-
-const demoUsers = [
-  {
-    id: 'usr-1',
-    name: DEMO_USER_CREDENTIALS.name,
-    email: DEMO_USER_CREDENTIALS.email,
-    password: DEMO_USER_CREDENTIALS.password,
-  },
-];
 
 let currentUser = null;
 
@@ -51,6 +41,17 @@ export function evaluatePasswordStrength(password) {
   return { score: 4, label: 'Strong', level: 'strong' };
 }
 
+function normalizeUser(apiUser) {
+  if (!apiUser) return null;
+  return {
+    id: apiUser.user_id,
+    user_id: apiUser.user_id,
+    name: apiUser.name,
+    email: apiUser.email,
+    mobile: apiUser.phone || null,
+  };
+}
+
 export const authService = {
   getCurrentUser() {
     return currentUser;
@@ -72,32 +73,27 @@ export const authService = {
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanPassword = String(password || '');
 
-    if (!cleanEmail) {
-      throw new Error('Please enter your email address.');
-    }
-    if (!isValidEmail(cleanEmail)) {
-      throw new Error('Please enter a valid email address.');
-    }
-    if (!cleanPassword) {
-      throw new Error('Please enter your password.');
-    }
+    if (!cleanEmail) throw new Error('Please enter your email address.');
+    if (!isValidEmail(cleanEmail)) throw new Error('Please enter a valid email address.');
+    if (!cleanPassword) throw new Error('Please enter your password.');
 
-    // Simulate network latency for realistic loading animation
-    await new Promise((r) => setTimeout(r, 750));
+    const res = await fetch(`${API_BASE}/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ email: cleanEmail, password: cleanPassword }),
+    });
 
-    const match = demoUsers.find(
-      (u) => u.email.toLowerCase() === cleanEmail && u.password === cleanPassword
-    );
-
-    if (!match) {
-      throw new Error('Invalid email or password. Try the demo credentials below.');
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Invalid email or password.');
     }
 
-    currentUser = { id: match.id, name: match.name, email: match.email };
+    currentUser = normalizeUser(data.user);
 
     try {
       if (rememberMe) {
-        localStorage.setItem(REMEMBERED_EMAIL_KEY, match.email);
+        localStorage.setItem(REMEMBERED_EMAIL_KEY, currentUser.email);
       } else {
         localStorage.removeItem(REMEMBERED_EMAIL_KEY);
       }
@@ -136,27 +132,25 @@ export const authService = {
       throw new Error('Please accept the Terms and Conditions to create an account.');
     }
 
-    await new Promise((r) => setTimeout(r, 800));
+    const res = await fetch(`${API_BASE}/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        name: cleanName,
+        email: cleanEmail,
+        phone: cleanMobile,
+        password: cleanPassword,
+      }),
+    });
 
-    if (demoUsers.some((u) => u.email.toLowerCase() === cleanEmail)) {
-      throw new Error('An account with this email already exists.');
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Registration failed.');
     }
 
-    const newUser = {
-      id: `usr-${Date.now()}`,
-      name: cleanName,
-      email: cleanEmail,
-      mobile: cleanMobile,
-      password: cleanPassword,
-    };
-    demoUsers.push(newUser);
-    currentUser = {
-      id: newUser.id,
-      name: newUser.name,
-      email: newUser.email,
-      mobile: newUser.mobile,
-    };
-    return currentUser;
+    // Automatically log in to establish the Flask session cookie
+    return this.login({ email: cleanEmail, password: cleanPassword });
   },
 
   async requestPasswordReset(email) {
@@ -164,7 +158,6 @@ export const authService = {
     if (!cleanEmail) throw new Error('Please enter your email address.');
     if (!isValidEmail(cleanEmail)) throw new Error('Please enter a valid email address.');
 
-    await new Promise((r) => setTimeout(r, 650));
     return {
       success: true,
       message: `If an account exists for ${cleanEmail}, a demo reset link has been prepared.`,
@@ -173,5 +166,9 @@ export const authService = {
 
   logout() {
     currentUser = null;
+    fetch(`${API_BASE}/logout`, {
+      method: 'POST',
+      credentials: 'include',
+    }).catch(() => {});
   },
 };

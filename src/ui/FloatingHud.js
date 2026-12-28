@@ -34,6 +34,64 @@ export class FloatingHud {
     this.authReason = '';
     this.returnContext = null;
     this.locationNotice = '';
+    this.lockTimerInterval = null;
+  }
+
+  _formatLockCountdown() {
+    const expiresAt = bookingState.getState().lockExpiresAt;
+    if (!expiresAt) return null;
+    const remainingMs = Math.max(0, expiresAt - Date.now());
+    const totalSeconds = Math.ceil(remainingMs / 1000);
+    const mins = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+    const secs = String(totalSeconds % 60).padStart(2, '0');
+    return {
+      text: `${mins}:${secs}`,
+      expired: remainingMs <= 0,
+      low: totalSeconds <= 60,
+    };
+  }
+
+  _stopLockCountdown() {
+    if (this.lockTimerInterval) {
+      clearInterval(this.lockTimerInterval);
+      this.lockTimerInterval = null;
+    }
+  }
+
+  _syncLockCountdown() {
+    this._stopLockCountdown();
+    const timerEl = this.root.querySelector('#seat-lock-timer');
+    const expiresAt = bookingState.getState().lockExpiresAt;
+    if (!timerEl || !expiresAt) return;
+
+    const update = () => {
+      const info = this._formatLockCountdown();
+      const el = this.root.querySelector('#seat-lock-timer');
+      if (!el || !info) {
+        this._stopLockCountdown();
+        return;
+      }
+
+      if (info.expired) {
+        el.innerHTML = `<i class="fa-solid fa-clock"></i> Lock Expired (00:00)`;
+        el.style.color = '#ff7b7b';
+        el.style.borderColor = 'rgba(255, 107, 107, 0.5)';
+        const confirmBtn = this.root.querySelector('#final-confirm-btn');
+        if (confirmBtn) {
+          confirmBtn.disabled = true;
+          confirmBtn.style.opacity = '0.5';
+        }
+        bookingState.clearSelection();
+        this._stopLockCountdown();
+        return;
+      }
+
+      el.innerHTML = `<i class="fa-solid fa-clock"></i> Seat Locked: ${info.text}`;
+      el.style.color = info.low ? '#ffb86c' : 'var(--accent-gold-light)';
+    };
+
+    update();
+    this.lockTimerInterval = setInterval(update, 1000);
   }
 
   render(state = { mode: 'ENTRANCE' }) {
@@ -95,6 +153,7 @@ export class FloatingHud {
     `;
 
     this._bindEvents(mode, movie);
+    this._syncLockCountdown();
   }
 
   _renderBackControl(mode) {
@@ -183,19 +242,28 @@ export class FloatingHud {
       const activeMovie = this.world.activeMovie;
       const st = bookingState.getState();
       const theatre = bookingState.getSelectedTheatre();
+      const selectedIds = st.selectedSeats.length > 0 ? [...st.selectedSeats].sort() : [this.currentSeatMeta.seatId];
+      const seatMetas = selectedIds.map((id) => getSeatMetadata(id, activeMovie.price));
+      const ticketSubtotal = seatMetas.reduce((sum, s) => sum + s.price, 0);
       const convenienceFee = 45;
-      const total = this.currentSeatMeta.price + convenienceFee;
+      const total = ticketSubtotal + convenienceFee;
+      const lockInfo = this._formatLockCountdown();
       return `
         <div class="glass-hud booking-modal-card interactive">
-          <span class="entrance-kicker"><i class="fa-solid fa-shield-halved"></i> Strict 2PL Seat Lock</span>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.35rem;">
+            <span class="entrance-kicker" style="margin-bottom:0;"><i class="fa-solid fa-shield-halved"></i> Strict 2PL Seat Lock</span>
+            <span id="seat-lock-timer" style="font-size:0.82rem; font-weight:600; padding:0.25rem 0.65rem; border-radius:999px; background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.38); color:var(--accent-gold-light);">
+              <i class="fa-solid fa-clock"></i> Seat Locked: ${lockInfo ? lockInfo.text : '05:00'}
+            </span>
+          </div>
           <h2 style="font-family:var(--font-display); font-size:1.65rem; margin-bottom:1.25rem;">Confirm Reservation</h2>
           <div style="display:grid; gap:0.7rem; font-size:0.9rem; color:var(--text-secondary); margin-bottom:1.75rem;">
             <div style="display:flex; justify-content:space-between;"><span>Movie</span><strong style="color:#fff;">${activeMovie.title}</strong></div>
             <div style="display:flex; justify-content:space-between;"><span>Theatre</span><strong style="color:#fff; text-align:right;">${theatre.theatreName} (${theatre.area})</strong></div>
             <div style="display:flex; justify-content:space-between;"><span>Screen</span><strong style="color:#fff;">${st.selectedShowing?.screenNumber || 'Screen 1'}</strong></div>
             <div style="display:flex; justify-content:space-between;"><span>Date & Showtime</span><strong style="color:#fff;">${st.selectedDate?.label} • ${st.selectedShowtime?.time || '07:30 PM'}</strong></div>
-            <div style="display:flex; justify-content:space-between;"><span>Selected Seat</span><strong style="color:var(--accent-gold-light);">${this.currentSeatMeta.seatId} (${this.currentSeatMeta.category})</strong></div>
-            <div style="display:flex; justify-content:space-between;"><span>Ticket Price</span><strong>₹${this.currentSeatMeta.price}</strong></div>
+            <div style="display:flex; justify-content:space-between;"><span>Selected Seats (${selectedIds.length})</span><strong style="color:var(--accent-gold-light);">${selectedIds.join(', ')}</strong></div>
+            <div style="display:flex; justify-content:space-between;"><span>Tickets (${selectedIds.length})</span><strong>₹${ticketSubtotal}</strong></div>
             <div style="display:flex; justify-content:space-between;"><span>Service Fee</span><strong>₹${convenienceFee}</strong></div>
             <div style="display:flex; justify-content:space-between; padding-top:0.75rem; border-top:1px solid rgba(212,175,55,0.22); font-size:1.1rem;">
               <span>Total Amount</span><strong style="color:var(--accent-gold-light);">₹${total}</strong>
@@ -203,7 +271,7 @@ export class FloatingHud {
           </div>
           <div style="display:flex; justify-content:space-between; gap:0.75rem;">
             <button class="hud-pill-btn" id="cancel-booking-btn">Back</button>
-            <button class="btn-luxury" id="final-confirm-btn"><i class="fa-solid fa-check"></i> Confirm Booking</button>
+            <button class="btn-luxury" id="final-confirm-btn"><i class="fa-solid fa-check"></i> Confirm Booking (₹${total})</button>
           </div>
         </div>
       `;
@@ -473,28 +541,51 @@ export class FloatingHud {
     }
 
     if (mode === 'AUDITORIUM') {
+      const selected = bookingState.getState().selectedSeats;
+      const lockInfo = this._formatLockCountdown();
+      if (selected.length > 0) {
+        const activeMovie = this.world.activeMovie;
+        const subtotal = selected.reduce((sum, id) => sum + getSeatMetadata(id, activeMovie.price).price, 0);
+        return `
+          <div class="glass-hud bottom-bar interactive" style="font-size:0.84rem; color:var(--text-primary); flex-wrap:wrap;">
+            <span>Selected (<strong style="color:var(--accent-gold-light);">${selected.length}/6</strong>): <strong style="color:var(--accent-gold-light);">${selected.join(', ')}</strong> · ₹${subtotal}</span>
+            ${lockInfo ? `<span id="seat-lock-timer" style="font-size:0.8rem; font-weight:600; padding:0.25rem 0.6rem; border-radius:999px; background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.38); color:var(--accent-gold-light);"><i class="fa-solid fa-clock"></i> Seat Locked: ${lockInfo.text}</span>` : ''}
+            <button class="hud-pill-btn" id="clear-seats-btn">Clear</button>
+            <button class="btn-luxury" id="proceed-multi-btn" style="padding:0.55rem 1.2rem; font-size:0.82rem;">
+              Book ${selected.length} Seat${selected.length > 1 ? 's' : ''} <i class="fa-solid fa-arrow-right"></i>
+            </button>
+          </div>
+        `;
+      }
       return `
-        <div class="glass-hud bottom-bar interactive" style="font-size:0.8rem; color:var(--text-secondary);">
+        <div class="glass-hud bottom-bar interactive" style="font-size:0.82rem; color:var(--text-secondary);">
           <span><span class="legend-dot" style="background:#16a34a;"></span>Available</span>
           <span><span class="legend-dot" style="background:#D4AF37;"></span>Selected</span>
           <span><span class="legend-dot" style="background:#d97706;"></span>Locked</span>
           <span><span class="legend-dot" style="background:#8B1717;"></span>Booked</span>
-          <span style="color:var(--accent-gold-light); margin-left:0.5rem;">Click any green 3D seat to sit</span>
+          <span style="color:var(--accent-gold-light); margin-left:0.5rem;">Click green 3D seats to select (up to 6)</span>
         </div>
       `;
     }
 
     if (mode === 'SEATED' && this.currentSeatMeta) {
       const m = this.currentSeatMeta;
+      const selected = bookingState.getState().selectedSeats;
+      const lockInfo = this._formatLockCountdown();
+      const timerBadge = lockInfo
+        ? `<span id="seat-lock-timer" style="font-size:0.8rem; font-weight:600; padding:0.25rem 0.6rem; border-radius:999px; background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.38); color:var(--accent-gold-light);"><i class="fa-solid fa-clock"></i> Seat Locked: ${lockInfo.text}</span>`
+        : '';
+      const countLabel = selected.length > 1 ? ` (${selected.length} seats: ${selected.join(', ')})` : '';
       return `
         <div class="glass-hud bottom-bar interactive">
           <span style="font-size:0.85rem;">
-            <strong style="color:var(--accent-gold-light);">Seat ${m.seatId}</strong> · ${m.category} · ₹${m.price} · ${m.angleLabel} (${m.distanceMeters}m)
+            <strong style="color:var(--accent-gold-light);">Seat ${m.seatId}</strong>${countLabel} · ${m.category} · ₹${m.price}
           </span>
+          ${timerBadge}
           <button class="hud-pill-btn" id="reset-gaze-btn"><i class="fa-solid fa-rotate-left"></i> Reset Gaze</button>
-          <button class="hud-pill-btn" id="choose-another-btn">Choose Another</button>
+          <button class="hud-pill-btn" id="choose-another-btn">+ Add More Seats</button>
           <button class="btn-luxury" id="confirm-seat-btn" style="padding:0.55rem 1.2rem; font-size:0.82rem;">
-            Confirm Seat <i class="fa-solid fa-check"></i>
+            Proceed (${Math.max(1, selected.length)}) <i class="fa-solid fa-check"></i>
           </button>
         </div>
       `;
@@ -755,6 +846,29 @@ export class FloatingHud {
       this.world.resetSeatedGaze();
     });
 
+    this.root.querySelector('#clear-seats-btn')?.addEventListener('click', () => {
+      this._stopLockCountdown();
+      bookingState.clearSelection();
+      this.world.refreshSeatColors();
+      this.render({ mode: 'AUDITORIUM', movie: this.world.activeMovie });
+    });
+
+    this.root.querySelector('#proceed-multi-btn')?.addEventListener('click', () => {
+      const selected = bookingState.getState().selectedSeats;
+      if (selected.length === 0) return;
+      const meta = getSeatMetadata(selected[selected.length - 1], this.world.activeMovie.price);
+      this.currentSeatMeta = meta;
+      if (!authService.isAuthenticated()) {
+        this.authView = 'login';
+        this.authReason = `Sign in to lock and confirm ${selected.join(', ')} for ${this.world.activeMovie.title}.`;
+        this.returnContext = { type: 'CONFIRM_BOOKING', seatId: meta.seatId };
+        this.world.enterLogin();
+        return;
+      }
+      this.bookingStep = 'SUMMARY';
+      this.render({ mode: 'AUDITORIUM', movie: this.world.activeMovie, seatMeta: meta });
+    });
+
     this.root.querySelector('#choose-another-btn')?.addEventListener('click', () => {
       this.world.enterAuditorium(bookingState.getSelectedTheatre());
     });
@@ -762,8 +876,10 @@ export class FloatingHud {
     this.root.querySelector('#confirm-seat-btn')?.addEventListener('click', () => {
       const meta = this.currentSeatMeta;
       if (!meta) return;
-      bookingState.clearSelection();
-      bookingState.toggleSeat(meta.seatId);
+      if (!bookingState.getState().selectedSeats.includes(meta.seatId)) {
+        bookingState.clearSelection();
+        bookingState.toggleSeat(meta.seatId);
+      }
 
       if (!authService.isAuthenticated()) {
         this.authView = 'login';
@@ -782,16 +898,25 @@ export class FloatingHud {
       this.render({ mode: 'SEATED', movie: this.world.activeMovie, seatMeta: this.currentSeatMeta });
     });
 
-    this.root.querySelector('#final-confirm-btn')?.addEventListener('click', () => {
+    this.root.querySelector('#final-confirm-btn')?.addEventListener('click', async () => {
       const activeMovie = this.world.activeMovie;
+      const st = bookingState.getState();
+      const selectedIds = st.selectedSeats.length > 0 ? st.selectedSeats : [this.currentSeatMeta.seatId];
+      const ticketSubtotal = selectedIds.reduce((sum, id) => sum + getSeatMetadata(id, activeMovie.price).price, 0);
       const meta = getSeatMetadata(this.currentSeatMeta.seatId, activeMovie.price);
-      bookingState.confirmBooking(meta.price + 45);
-      this.bookingsTab = 'Confirmed';
-      this.bookingStep = 'CONFIRMED';
-      this.render({ mode: 'SEATED', movie: activeMovie, seatMeta: meta });
+      try {
+        await bookingState.confirmBookingWithBackend(ticketSubtotal + 45);
+        this.world.refreshSeatColors();
+        this.bookingsTab = 'Confirmed';
+        this.bookingStep = 'CONFIRMED';
+        this.render({ mode: 'SEATED', movie: activeMovie, seatMeta: meta });
+      } catch (err) {
+        alert(err.message || 'Payment confirmation failed. Please re-select your seats.');
+      }
     });
 
-    this.root.querySelector('#view-my-bookings-btn')?.addEventListener('click', () => {
+    this.root.querySelector('#view-my-bookings-btn')?.addEventListener('click', async () => {
+      await bookingService.fetchBookings();
       this.bookingStep = null;
       this.posterStep = 'THEATRES';
       this.bookingsTab = 'Confirmed';

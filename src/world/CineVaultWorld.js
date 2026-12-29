@@ -653,9 +653,10 @@ export class CineVaultWorld {
     this.screenMat.map = createScreenTexture(this.activeMovie, theatre);
     this.screenMat.needsUpdate = true;
 
-    bookingState.syncLiveSeats().then(() => {
-      this.refreshSeatColors();
-    }).catch(() => {});
+    bookingState.resolveActiveShow()
+      .then((showId) => bookingState.syncLiveSeats(showId))
+      .then(() => this.refreshSeatColors())
+      .catch(() => {});
 
     this.cameraRig.flyTo({
       position: new THREE.Vector3(0, 6.2, -1.8),

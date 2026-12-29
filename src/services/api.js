@@ -56,6 +56,13 @@ export const apiService = {
     return requestJson(`/shows?${params.toString()}`, { method: 'GET' });
   },
 
+  async resolveShow(payload) {
+    return requestJson('/shows/resolve', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async getSeats(showId) {
     return requestJson(`/seats?show_id=${encodeURIComponent(showId)}`, { method: 'GET' });
   },

@@ -6,6 +6,172 @@ from expiry import expire_stale_holds
 movies_bp = Blueprint("movies", __name__, url_prefix="/api")
 
 
+def _ensure_screen_seats(cursor, screen_id):
+    """Ensure all 60 3D auditorium seats (A1..F10) exist in MySQL for a screen."""
+    cursor.execute("SELECT COUNT(*) AS cnt FROM seats WHERE screen_id = %s", (screen_id,))
+    if cursor.fetchone()["cnt"] >= 60:
+        return
+    seat_rows = []
+    for r_idx, row_label in enumerate(["A", "B", "C", "D", "E", "F"]):
+        if r_idx >= 4:
+            seat_type, mult = "VIP", 1.25
+        elif r_idx >= 2:
+            seat_type, mult = "PREMIUM", 1.15
+        else:
+            seat_type, mult = "REGULAR", 1.00
+        for col in range(1, 11):
+            seat_rows.append((screen_id, row_label, col, seat_type, mult))
+    cursor.executemany(
+        """
+        INSERT IGNORE INTO seats (screen_id, row_label, seat_number, seat_type, price_multiplier)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        seat_rows,
+    )
+
+
+@movies_bp.route("/shows/resolve", methods=["POST"])
+def resolve_show():
+    """Find or create a real movie/theatre/screen/show row so bookings save the exact movie."""
+    data = request.get_json(silent=True) or {}
+    movie_title = (data.get("movie_title") or "").strip()
+    theatre_name = (data.get("theatre_name") or "PVR Orion Mall").strip()
+    city = (data.get("city") or "Bengaluru").strip()
+    address = (data.get("address") or f"{theatre_name}, {city}").strip()
+    screen_name = (data.get("screen_name") or "Screen 1").strip()
+    genre = (data.get("genre") or "Drama").strip()
+    language = (data.get("language") or "Kannada").strip()
+    rating = (data.get("rating") or "UA").strip()[:10]
+    try:
+        base_price = float(data.get("base_price") or 300.0)
+    except (TypeError, ValueError):
+        base_price = 300.0
+    try:
+        duration_minutes = int(data.get("duration_minutes") or 150)
+    except (TypeError, ValueError):
+        duration_minutes = 150
+
+    if not movie_title:
+        return jsonify({"error": "movie_title is required"}), 400
+
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        # 1. Movie
+        cursor.execute(
+            "SELECT movie_id, title FROM movies WHERE LOWER(title) = LOWER(%s) LIMIT 1",
+            (movie_title,),
+        )
+        movie = cursor.fetchone()
+        if movie is None:
+            cursor.execute(
+                """
+                INSERT INTO movies (title, genre, language, duration_minutes, rating, release_date)
+                VALUES (%s, %s, %s, %s, %s, CURDATE())
+                """,
+                (movie_title, genre, language, duration_minutes, rating),
+            )
+            movie_id = cursor.lastrowid
+        else:
+            movie_id = movie["movie_id"]
+
+        # 2. Theatre
+        cursor.execute(
+            """
+            SELECT theatre_id FROM theatres
+            WHERE LOWER(name) = LOWER(%s) AND LOWER(city) = LOWER(%s)
+            LIMIT 1
+            """,
+            (theatre_name, city),
+        )
+        theatre = cursor.fetchone()
+        if theatre is None:
+            cursor.execute(
+                "INSERT INTO theatres (name, city, address) VALUES (%s, %s, %s)",
+                (theatre_name, city, address),
+            )
+            theatre_id = cursor.lastrowid
+        else:
+            theatre_id = theatre["theatre_id"]
+
+        # 3. Screen
+        cursor.execute(
+            """
+            SELECT screen_id FROM screens
+            WHERE theatre_id = %s AND LOWER(screen_name) = LOWER(%s)
+            LIMIT 1
+            """,
+            (theatre_id, screen_name),
+        )
+        screen = cursor.fetchone()
+        if screen is None:
+            cursor.execute(
+                "INSERT INTO screens (theatre_id, screen_name, total_seats) VALUES (%s, %s, 60)",
+                (theatre_id, screen_name),
+            )
+            screen_id = cursor.lastrowid
+        else:
+            screen_id = screen["screen_id"]
+
+        _ensure_screen_seats(cursor, screen_id)
+
+        # 4. Show (unique per movie + screen for live seat locking)
+        cursor.execute(
+            """
+            SELECT show_id FROM shows
+            WHERE movie_id = %s AND screen_id = %s AND status = 'SCHEDULED'
+            ORDER BY show_id ASC LIMIT 1
+            """,
+            (movie_id, screen_id),
+        )
+        show = cursor.fetchone()
+        if show is None:
+            cursor.execute(
+                """
+                SELECT DATE_ADD(
+                    COALESCE(MAX(show_time), DATE_ADD(NOW(), INTERVAL 1 DAY)),
+                    INTERVAL 3 HOUR
+                ) AS next_time
+                FROM shows WHERE screen_id = %s
+                """,
+                (screen_id,),
+            )
+            next_time = cursor.fetchone()["next_time"]
+            cursor.execute(
+                """
+                INSERT INTO shows (movie_id, screen_id, show_time, base_price, status)
+                VALUES (%s, %s, %s, %s, 'SCHEDULED')
+                """,
+                (movie_id, screen_id, next_time, base_price),
+            )
+            show_id = cursor.lastrowid
+        else:
+            show_id = show["show_id"]
+
+        conn.commit()
+        return jsonify({
+            "show_id": show_id,
+            "movie_id": movie_id,
+            "movie_title": movie_title,
+            "theatre_id": theatre_id,
+            "theatre_name": theatre_name,
+            "screen_id": screen_id,
+            "screen_name": screen_name,
+        }), 200
+    except Exception as exc:
+        if conn is not None:
+            conn.rollback()
+        return jsonify({"error": "Failed to resolve show", "details": str(exc)}), 500
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
+
 @movies_bp.route("/movies", methods=["GET"])
 def get_movies():
     """Fetch all movies from MySQL."""

@@ -122,9 +122,9 @@ export const bookingState = {
     state.selectedShowing = match;
     state.selectedDate = match.availableDates[0] || MOCK_DATES[0];
     state.selectedShowtime = match.showtimes[0] || null;
-    if (match.showtimes[0]?.showId) {
-      state.activeShowId = match.showtimes[0].showId;
-    }
+    state.activeShowId = match.showtimes[0]?.showId || null;
+    state.seatLabelToDbId = {};
+    state.liveSeatsByLabel = {};
     return match;
   },
 
@@ -137,9 +137,9 @@ export const bookingState = {
     const movie = MOCK_MOVIES.find((m) => m.id === movieId) || MOCK_MOVIES[0];
     state.selectedMovieId = movie.id;
     state.selectedShowtime = showtime || movie.showtimes[0];
-    if (state.selectedShowtime?.showId) {
-      state.activeShowId = state.selectedShowtime.showId;
-    }
+    state.activeShowId = state.selectedShowtime?.showId || null;
+    state.seatLabelToDbId = {};
+    state.liveSeatsByLabel = {};
     state.selectedSeats = [];
     state.lockExpiresAt = null;
     state.lastLockError = null;
@@ -147,17 +147,46 @@ export const bookingState = {
 
   selectShowtime(showtime) {
     state.selectedShowtime = showtime;
-    if (showtime?.showId) {
-      state.activeShowId = showtime.showId;
-    }
+    state.activeShowId = showtime?.showId || null;
+    state.seatLabelToDbId = {};
+    state.liveSeatsByLabel = {};
     state.selectedSeats = [];
     state.lockExpiresAt = null;
     state.lastLockError = null;
   },
 
-  async syncLiveSeats(showId = state.activeShowId) {
-    state.activeShowId = showId;
-    const data = await apiService.getSeats(showId);
+  async resolveActiveShow() {
+    const movie = this.getSelectedMovie();
+    const city = this.getSelectedCity();
+    const theatre = this.getSelectedTheatre();
+    const screenName = state.selectedShowing?.screenNumber || 'Screen 1';
+    const durationNum = Number.parseInt(String(movie.duration || '150').replace(/\D+/g, ''), 10) || 150;
+
+    const resolved = await apiService.resolveShow({
+      movie_title: movie.title,
+      genre: movie.genre,
+      language: movie.language,
+      duration_minutes: durationNum,
+      rating: movie.certificate || 'UA',
+      theatre_name: theatre.theatreName,
+      city: city.cityName,
+      address: `${theatre.area}, ${city.cityName}`,
+      screen_name: screenName,
+      base_price: movie.price || 300,
+    });
+
+    if (state.activeShowId !== resolved.show_id) {
+      state.activeShowId = resolved.show_id;
+      state.seatLabelToDbId = {};
+      state.liveSeatsByLabel = {};
+    }
+    return resolved.show_id;
+  },
+
+  async syncLiveSeats(showId = null) {
+    const targetShowId = showId || state.activeShowId || (await this.resolveActiveShow());
+    state.activeShowId = targetShowId;
+    const data = await apiService.getSeats(targetShowId);
     const labelMap = {};
     const liveMap = {};
     for (const seat of data.seats || []) {
